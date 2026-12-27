@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/file.h>
@@ -32,6 +33,7 @@ static const tg_host *g_host;
 static shared *g_shared;
 static player *g_player;                /* the start of g_shared */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static sem_t g_wanted;
 static char g_bin[512], g_radio[512], g_saved[512], g_env_data[512], g_env_run[512];
 
 static int64_t now_us(void)
@@ -77,6 +79,27 @@ static void start(void)
     if (pid > 0) waitpid(pid, NULL, 0);
 }
 
+static void *starter(void *arg)
+{
+    for (;;) if (!sem_wait(&g_wanted)) start();
+    return arg;
+}
+
+static void make_starter(void)
+{
+    pthread_t t;
+    if (pthread_create(&t, NULL, starter, NULL)) TG_LOG(g_host, TG_ERROR, "the album's sound is off: no thread");
+    else pthread_detach(t);
+}
+
+/* DJI's player and UI threads call this: the files and the fork are for a thread of our own */
+static void want(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, make_starter);
+    sem_post(&g_wanted);
+}
+
 static void put(const char *path, const int *playing, int pos_ms)
 {
     pthread_mutex_lock(&g_lock);
@@ -101,7 +124,7 @@ typedef long (*notify_fn)(int);
 __attribute__((visibility("default"))) int player_set_data_source(void *handle, const char *path)
 {
     REAL(source_fn, "player_set_data_source")
-    if (g_player && path) { put(path, NULL, -1); start(); }
+    if (g_player && path) { put(path, NULL, -1); want(); }
     return real ? real(handle, path) : -1;
 }
 
@@ -116,7 +139,7 @@ __attribute__((visibility("default"))) long gls_player_state_notify(int state)
 {
     REAL(notify_fn, "gls_player_state_notify")
     const int playing = state == STARTED;
-    if (g_player) { put(NULL, &playing, 0); if (playing) start(); }
+    if (g_player) { put(NULL, &playing, 0); if (playing) want(); }
     return real ? real(state) : 0;
 }
 
@@ -215,6 +238,7 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host)
     s->p.playing = 0;
     s->drone = -1;
     g_host = host;
+    sem_init(&g_wanted, 0, 0);
     g_player = &s->p;
     __atomic_store_n(&g_shared, s, __ATOMIC_RELEASE);
     read_settings();                    /* not tg_mod_changed(): every mod has one, and the first mod's would be called */

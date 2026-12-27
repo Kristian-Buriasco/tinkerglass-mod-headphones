@@ -32,9 +32,11 @@ typedef struct {
     note ring[NOTES];
 } shared;
 
+/* An old answer is worth nothing, except "connected": that holds until the UI says otherwise */
 static inline int drone_state(const shared *s, int64_t now_us)
 {
-    return now_us - __atomic_load_n(&s->drone_us, __ATOMIC_ACQUIRE) > 5000000 ? -1 : __atomic_load_n(&s->drone, __ATOMIC_RELAXED);
+    const int old = now_us - __atomic_load_n(&s->drone_us, __ATOMIC_ACQUIRE) > 5000000, is = __atomic_load_n(&s->drone, __ATOMIC_RELAXED);
+    return old && is != 1 ? -1 : is;
 }
 
 static inline int player_read(const player *shared, player *out)

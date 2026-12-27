@@ -96,6 +96,17 @@ static int link_state(int *pid, char err[128])
     return LINK_NONE;
 }
 
+/* The pid comes from a file: is it still this program? */
+static int is_ours(int pid)
+{
+    char path[32], exe[sizeof g_self];
+    snprintf(path, sizeof path, "/proc/%d/exe", pid);
+    const ssize_t n = pid > 1 ? readlink(path, exe, sizeof exe - 1) : -1;
+    if (n <= 0) return 0;
+    exe[n] = 0;
+    return !strcmp(exe, g_self);
+}
+
 /* The album's sound makes way for anything else */
 static int take_radio(int is_album)
 {
@@ -105,7 +116,7 @@ static int take_radio(int is_album)
     if (fd < 0) return -1;
     int got = 0;
     for (int i = 0; i < 5 && !got; i++) { if (i) usleep(10000); got = !flock(fd, LOCK_EX | LOCK_NB); }     /* others look for an instant */
-    if (!got && !is_album && pread(fd, t, sizeof t - 1, 0) > 0 && sscanf(t, "album %d", &pid) == 1 && pid > 1 && !kill(pid, SIGTERM))
+    if (!got && !is_album && pread(fd, t, sizeof t - 1, 0) > 0 && sscanf(t, "album %d", &pid) == 1 && is_ours(pid) && !kill(pid, SIGTERM))
         for (int i = 0; i < 80 && !got; i++) { usleep(100000); got = !flock(fd, LOCK_EX | LOCK_NB); }
     if (!got) { close(fd); return -1; }
     g_radio = fd;                       /* open: that is the lock */
@@ -172,7 +183,7 @@ static void *work(void *arg)
     const int job = g_job, first = g_nmine && !memcmp(g_mine[0].addr, d.addr, 6);
     pthread_mutex_unlock(&g_lock);
 
-    if (job != JOB_TEST || !first || link_state(&pid, why) != LINK_UP || kill(pid, SIGUSR1)) {
+    if (job != JOB_TEST || !first || link_state(&pid, why) != LINK_UP || !is_ours(pid) || kill(pid, SIGUSR1)) {
         rc = take_radio(0) ? bt_fail(err, sizeof err, "Bluetooth is in use") : run(job, &d, err, sizeof err);
         if (g_radio >= 0) leave_radio();
         if (!rc && (job == JOB_USE || job == JOB_PAIR)) hold("connect");
@@ -337,6 +348,8 @@ int main(int argc, char **argv)
     tgc_join(g_path, sizeof g_path, data, "devices");
     tgc_join(g_lockfile, sizeof g_lockfile, g_run, "radio.lock");
     signal(SIGPIPE, SIG_IGN);
+    const ssize_t len = readlink("/proc/self/exe", g_self, sizeof g_self - 1);
+    g_self[len > 0 ? len : 0] = 0;
     const char *mode = argc == 2 ? argv[1] : "";
     const int test = !strcmp(mode, "test"), stay = test || !strcmp(mode, "connect") ? 2 : !strcmp(mode, "stay");
     const int is_album = stay || !strcmp(mode, "album");
@@ -349,7 +362,5 @@ int main(int argc, char **argv)
         if (test) album_melody();
         return is_album ? album(stay) : play();
     }
-    const ssize_t len = readlink("/proc/self/exe", g_self, sizeof g_self - 1);
-    g_self[len > 0 ? len : 0] = 0;
     return app();
 }

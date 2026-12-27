@@ -3,7 +3,7 @@
   "sdk": "^1.0.0",
   "id": "kb_headphones",
   "name": "Bluetooth Headphones",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "summary": "Hear your album clips and the goggles' beeps on AirPods or other Bluetooth headphones.",
   "description": "Scan for Bluetooth headphones, pair them, choose which ones to use and play a test melody. Clips recorded with sound (AAC) then play with it in the goggles' album. Connecting takes a few seconds with the first clip. Slow motion and fast forward are silent. Stay connected keeps the headphones connected after the first clip or after opening this app, and the goggles' beeps then play in them too. Bluetooth is meant to turn off by itself when a drone connects (both share 2.4 GHz), but this is not tested yet: do not fly with it. For use on the ground: DJI's own Bluetooth phone link may stop working until the goggles restart.",
   "authors": [{ "name": "Kristian-Buriasco", "github": "https://github.com/Kristian-Buriasco" }],

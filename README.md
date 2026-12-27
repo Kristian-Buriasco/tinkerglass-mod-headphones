@@ -12,6 +12,9 @@ Pairs AirPods and other Bluetooth headphones with the Goggles 3 (01.00.1600): Mo
   next clip or opening the app connects them again. Off: Bluetooth turns off 30 seconds after the last sound.
 - **For use on the ground.** Bluetooth shares 2.4 GHz with the drone's link, so it turns off when a drone connects.
 - DJI's Bluetooth phone link may stop working until the goggles restart.
+- It loads DJI's own Bluetooth driver (`sprdbt_tty.ko`, already in the firmware) and starts DJI's `hciattach`; it writes nothing to
+  `/system` or `/vendor`. tinkerglass ends the mod's own process when its session stops, and the process turns the radio off. The
+  driver and `hciattach` stay loaded, with the radio off, until the goggles restart.
 
 ## Status: alpha
 

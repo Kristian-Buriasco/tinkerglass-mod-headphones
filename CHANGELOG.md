@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.2
+
+From the findings of the mod review:
+
+- The album's sound program is started from a thread of its own, no longer on the threads of DJI's player and menus.
+- Once a drone was seen, Bluetooth stays off until the goggles say that it is gone, also when they stop telling. Turning Bluetooth off when a drone connects is still not tested with a drone.
+- Before it signals its background process, the app checks that the process is its own.
+- The log in the run folder can no longer grow.
+- Built with SDK 1.9.0, which the mod review now uses.
+- README: what stays running after the mod is stopped or removed.
+
 ## 0.4.1
 
 - Built with SDK 1.6.0, the version the tinkerglass mod review accepts. For that, one call that newer SDKs added is gone: when you leave the app during a scan or while it connects, its window can stay a moment longer.

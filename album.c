@@ -182,7 +182,8 @@ static int next(int16_t *pcm)
     if (melody_mix(pcm)) g_used = now;
     if (g_sounds != (speed > 0)) {
         g_sounds = speed > 0;
-        tgc_log('I', "kb_headphones", "sound %s at %d ms (playing %d, speed %.2f)", g_sounds ? "on" : "off", g_now.pos_ms, g_now.playing, g_follow.speed);
+        tgc_log('I', "kb_headphones", "sound %s at %d ms (playing %d, speed %.2f, drone %d)", g_sounds ? "on" : "off", g_now.pos_ms, g_now.playing, g_follow.speed,
+                drone_state(g_shared, now));
     }
     if (__atomic_load_n(&g_shared->beeps, __ATOMIC_RELAXED)) beep_mix(&g_beeper, g_shared, pcm, 640, now);
     else g_beeper = (beeper){ .seen = __atomic_load_n(&g_shared->nnotes, __ATOMIC_ACQUIRE) };

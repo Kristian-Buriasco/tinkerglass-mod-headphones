@@ -106,7 +106,9 @@ static void beeps(void)
     assert(b.seen == s.nnotes);
     s.drone = 1;
     s.drone_us = t;
-    assert(drone_state(&s, t + 1000000) == 1 && drone_state(&s, t + 6000000) == -1);
+    assert(drone_state(&s, t + 1000000) == 1 && drone_state(&s, t + 6000000) == 1);     /* connected holds, others grow old */
+    s.drone = 0;
+    assert(drone_state(&s, t + 1000000) == 0 && drone_state(&s, t + 6000000) == -1);
 }
 
 int main(int argc, char **argv)

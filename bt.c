@@ -137,7 +137,7 @@ int bt_start(const char *log, int wait, char *const argv[])
     const pid_t pid = fork();
     if (pid == 0) {
         if (!wait && (setsid() < 0 || fork())) _exit(0);
-        const int in = open("/dev/null", O_RDONLY), out = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        const int in = open("/dev/null", O_RDONLY), out = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         dup2(in, 0); dup2(out, 1); dup2(out, 2);
         for (int fd = 3; fd < 256; fd++) close(fd);
         execvp(argv[0], argv);
@@ -156,7 +156,7 @@ int bt_on(const char *run_dir, const device *known, int n, char *err, size_t en)
     if (access(HCI0, F_OK)) {
         if (access("/dev/ttyBT0", F_OK) && bt_start(log, 1, (char *[]){ "insmod", DRIVER, NULL }))
             return bt_fail(err, en, "The Bluetooth driver did not load");
-        if (!running("hciattach")) bt_start(log, 0, (char *[]){ "hciattach", "-n", "-s", "1500000", "/dev/ttyBT0", "sprd", NULL });
+        if (!running("hciattach")) bt_start("/dev/null", 0, (char *[]){ "hciattach", "-n", "-s", "1500000", "/dev/ttyBT0", "sprd", NULL });
         for (int i = 0; access(HCI0, F_OK); i++) {
             if (bt_stop || i == 150) return bt_fail(err, en, "The Bluetooth chip did not start");
             tgc_sleep_ms(100);
@@ -193,7 +193,7 @@ void bt_off(void)
 {
     if (g_mgmt < 0) return;
     bt_stop = 0;                /* the radio goes off also when the user left in the middle */
-    mgmt(MGMT_POWERED, "\0", 1, 5000, NULL);
+    mgmt(MGMT_POWERED, "\0", 1, 2000, NULL);      /* tinkerglass kills a program 3 s after asking it to end */
     close(g_mgmt);
     g_mgmt = -1;
 }
