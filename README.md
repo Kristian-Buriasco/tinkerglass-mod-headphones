@@ -17,8 +17,8 @@ Pairs AirPods and other Bluetooth headphones with the Goggles 3 (01.00.1600): Mo
 
 A [tinkerglass](https://tinkerglass.org) mod for the DJI Goggles 3 on firmware 01.00.1600. Not made or endorsed by DJI or Apple.
 
-- Tried on one pair of goggles with AirPods Pro: pairing, the test melody, beeps, headphone volume and staying connected work.
-  Album sound was tried with 0.2.0 and changed a little since.
+- Tried on one pair of goggles with AirPods Pro: pairing, the test melody, beeps, headphone volume, staying connected and album
+  sound (with pause and resume) work.
 - Not tried yet: other headphones, and Bluetooth turning off when a drone connects. **Do not fly with it.**
 - Use "Try until restart" first.
 
