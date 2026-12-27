@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Built with SDK 1.6.0, the version the tinkerglass mod review accepts. The mod's code is the same as in 0.4.0.
+- The description says that turning Bluetooth off when a drone connects is not tested yet.
+- README: using it next to the Jellyfin mod.
+
 ## 0.4.0
 
 First public release (alpha).

@@ -20,6 +20,7 @@ A [tinkerglass](https://tinkerglass.org) mod for the DJI Goggles 3 on firmware 0
 - Tried on one pair of goggles with AirPods Pro: pairing, the test melody, beeps, headphone volume, staying connected and album
   sound (with pause and resume) work.
 - Not tried yet: other headphones, and Bluetooth turning off when a drone connects. **Do not fly with it.**
+- The Jellyfin mod has its own Bluetooth sound and starts DJI's `bluetoothd`. This mod does not start while that runs: restart the goggles to switch from Jellyfin's Bluetooth to this one. The two have not been tried together.
 - Use "Try until restart" first.
 
 ## Sound from another mod
