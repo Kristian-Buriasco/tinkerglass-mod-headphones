@@ -1,0 +1,39 @@
+# Bluetooth Headphones
+
+Pairs AirPods and other Bluetooth headphones with the Goggles 3 (01.00.1600): More → tinkerglass → Mods → Bluetooth Headphones.
+
+- **Add**: put them in pairing mode, Scan, choose them.
+- **Saved**: connect the ones to use, play a test melody, or forget them. The label tells whether they are connected.
+- **Album**: clips recorded with sound (AAC) play with it. Connecting takes a few seconds with the first clip. Slow motion and fast
+  forward are silent.
+- **Beeps**: the goggles' beeps play in the headphones too while they are connected, a moment later than the buzzer.
+- **Settings**: Stay connected, Beeps in the headphones, Headphone volume. The goggles' own volume does not change the headphones.
+- With Stay connected on, opening the app or the first clip with sound connects them, and they stay connected. When they leave, the
+  next clip or opening the app connects them again. Off: Bluetooth turns off 30 seconds after the last sound.
+- **For use on the ground.** Bluetooth shares 2.4 GHz with the drone's link, so it turns off when a drone connects.
+- DJI's Bluetooth phone link may stop working until the goggles restart.
+
+## Status: alpha
+
+A [tinkerglass](https://tinkerglass.org) mod for the DJI Goggles 3 on firmware 01.00.1600. Not made or endorsed by DJI or Apple.
+
+- Tried on one pair of goggles with AirPods Pro: pairing, the test melody, beeps, headphone volume and staying connected work.
+  Album sound was tried with 0.2.0 and changed a little since.
+- Not tried yet: other headphones, and Bluetooth turning off when a drone connects. **Do not fly with it.**
+- Use "Try until restart" first.
+
+## Sound from another mod
+
+`mods/kb_headphones/bin/headphones play`, with `TG_DATA_DIR` and `TG_RUN_DIR` set to this mod's folders, sends stdin
+(44.1 kHz, stereo, 16-bit little endian) to the chosen headphones. It ends with the input, and exits with 1 and a sentence on
+stderr when it cannot play.
+
+## How it works
+
+It pairs through the kernel's Bluetooth management interface and speaks AVDTP itself, because the goggles' BlueZ 5.37 finds
+no devices and rejects the AirPods' capabilities. It raises the
+headphones' own volume once if that is near zero (AVRCP): AirPods start silent for a new source. SBC comes from DJI's own `libsbc.so`. Pairing keys are in `devices` in the
+mod's data folder, readable by root only.
+
+For the album, a preload (`album_sound.c`) notes which clip DJI's player opens, its state and its position. `headphones album`
+reads the AAC track from the same file, decodes it with DJI's `libAACdec.so` and keeps in step with the position.
