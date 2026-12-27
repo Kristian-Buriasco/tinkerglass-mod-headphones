@@ -285,7 +285,6 @@ static int app(void)
             pthread_mutex_unlock(&g_lock);
         }
     }
-    tg_ui_hide(ui);
     bt_stop = 1;
     if (g_started) pthread_join(g_thread, NULL);
     if (g_nmine && link_state(&pid, why) == LINK_NONE) hold("stay");
