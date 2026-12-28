@@ -14,6 +14,7 @@
   "maturity": "alpha",
   "default": false,
   "capabilities": ["the Bluetooth radio (loads the sprdbt_tty driver, runs hciattach, and refuses while DJI's bluetoothd runs)", "follows DJI's album player, reads the sound of the clip it plays, and plays or pauses it when you press the button on the headphones", "follows the buzzer's notes and whether a drone is connected", "stores the pairing keys of your headphones in its data folder"],
+  "images": ["screenshots/settings.png", "screenshots/add.png"],
   "build": {
     "preload": { "src": ["album_sound.c"] },
     "bins": { "headphones": { "src": ["app.c", "bt.c", "a2dp.c", "avrcp.c", "sound.c", "album.c"], "libs": ["m"], "use": ["ui"] } }

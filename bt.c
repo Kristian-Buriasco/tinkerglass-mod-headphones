@@ -93,10 +93,16 @@ static int mgmt(int op, const void *arg, int len, int ms, device *pairing)
 {
     uint8_t b[1024];
     const int64_t end = tgc_mono_ms() + ms;
-    if (mgmt_send(op, arg, len)) return NO_ANSWER;
+    if (mgmt_send(op, arg, len)) {
+        tgc_log('W', "kb_headphones", "Bluetooth command %#x not sent: %s", op, strerror(errno));
+        return NO_ANSWER;
+    }
     while (bt_wait(g_mgmt, POLLIN, (int)(end - tgc_mono_ms()))) {
         const ssize_t n = read(g_mgmt, b, sizeof b);
-        if (n < 6) return NO_ANSWER;
+        if (n < 6) {
+            tgc_log('W', "kb_headphones", "Bluetooth command %#x: %s", op, n < 0 ? strerror(errno) : "short answer");
+            return NO_ANSWER;
+        }
         const int ev = b[0] | b[1] << 8;
         const uint8_t *p = b + 6;
         if ((ev == EV_COMPLETE || ev == EV_STATUS) && n >= 9 && (p[0] | p[1] << 8) == op) return p[2];
@@ -179,7 +185,9 @@ int bt_on(const char *run_dir, const device *known, int n, char *err, size_t en)
         memcpy(k + 8, known[i].key, 16);
     }
     int st = NO_ANSWER;
-    for (int go = 0; go < 2 && st == NO_ANSWER && !bt_stop; go++) {      /* the first time after a restart may go unanswered */
+    const int64_t end = tgc_mono_ms() + 10000;
+    for (int go = 0; st == NO_ANSWER && !bt_stop && (!go || tgc_mono_ms() < end); go++) {        /* the first ones after a restart may fail */
+        if (go) tgc_sleep_ms(500);
         for (int i = 0; (st = mgmt(MGMT_SSP, "\1", 1, 3000, NULL)) == ST_BAD_INDEX && i < 50 && !bt_stop; i++) tgc_sleep_ms(200);
         if (!st) st = mgmt(MGMT_BONDABLE, "\1", 1, 3000, NULL);
         if (!st) st = mgmt(MGMT_IO_CAP, "\3", 1, 3000, NULL);        /* no display, no keys */

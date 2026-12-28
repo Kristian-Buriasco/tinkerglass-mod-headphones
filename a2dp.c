@@ -37,7 +37,7 @@ static int connect_to(const device *d, int psm, int ms, char *err, size_t en)
     else getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &el);
     if (!e) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK); return fd; }
     if (fd >= 0) close(fd);
-    return bt_fail(err, en, e == EHOSTDOWN || e == ETIMEDOUT ? "No answer. Wear them and turn off Bluetooth on your phone." :
+    return bt_fail(err, en, e == EHOSTDOWN || e == ETIMEDOUT ? "No answer. Wear them, phone Bluetooth off" :
                    e == EACCES || e == ECONNREFUSED ? "They refused. Forget them and pair again." : "Connection: %s", strerror(e));
 }
 

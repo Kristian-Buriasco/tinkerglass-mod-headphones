@@ -4,6 +4,8 @@
 
 - Other mods can play through the headphones without Bluetooth code of their own: they copy `sound.h`, send sound, and get the delay and the headphones' buttons back. Pairing, volume and turning Bluetooth off for a drone stay in this mod.
 - `headphones play` uses the same way, so it also works while the headphones are already connected, and mixes with the beeps.
+- The first connection after a restart no longer fails at once with "Bluetooth did not turn on": it tries for up to 10 seconds.
+- Screenshots on the mod's card.
 
 ## 0.5.0
 
