@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#include "avrcp.h"
 #include "bt.h"
 #include "tgc.h"
 
@@ -40,34 +41,38 @@ static int connect_to(const device *d, int psm, int ms, char *err, size_t en)
                    e == EACCES || e == ECONNREFUSED ? "They refused. Forget them and pair again." : "Connection: %s", strerror(e));
 }
 
-/* ---- the headphones' own volume (AVRCP), 0-127. AirPods start at 0 for a source that never sets it. ---- */
+/* ---- the headphones' buttons and own volume (avrcp.c). AirPods start at volume 0 for a source that never sets it. ---- */
 
-enum { REMOTE_PSM = 23, SET_VOLUME = 0x50, NOTIFY = 0x31, VOLUME_CHANGED = 0x0d, LOW = 13, AUDIBLE = 51 };
+enum { LOW = 10, AUDIBLE = 40 };        /* percent */
 
-static int remote_ask(int fd, int type, int pdu, const uint8_t *arg, int len)
+/* Reads one message; -1 when the channel is gone. *key: the button in it, or 0 */
+static int remote_read(int fd, avrcp *rc, int *key)
 {
-    uint8_t q[20] = { 0, 0x11, 0x0e, (uint8_t)type, 0x48, 0, 0, 0x19, 0x58, (uint8_t)pdu, 0, 0, (uint8_t)len };
-    memcpy(q + 13, arg, (size_t)len);
-    return write(fd, q, (size_t)len + 13) == len + 13 ? 0 : -1;
-}
-
-/* Reads one message; -1 when the channel is gone */
-static int remote_read(int fd)
-{
-    uint8_t b[672];
-    const int n = (int)read(fd, b, sizeof b);
+    uint8_t b[672], out[672];
+    const int n = (int)read(fd, b, sizeof b), known = rc->remote;
     if (n <= 0) return -1;
-    if (n < 6) return 0;
-    if (!(b[0] & 2)) {                       /* a command of theirs: not implemented */
-        b[0] |= 2;
-        b[3] = 8;
-        return write(fd, b, (size_t)n) == n ? 0 : -1;
-    }
-    /* Only the volume at the start (interim answer): turning it down later is the user's choice */
-    if (n < 15 || b[3] != 0x0f || b[9] != NOTIFY || b[13] != VOLUME_CHANGED || (b[14] & 127) >= LOW) return 0;
-    tgc_log('I', "kb_headphones", "their volume was %d of 127: raised to %d", b[14] & 127, AUDIBLE);
-    return remote_ask(fd, 0, SET_VOLUME, (uint8_t[]){ AUDIBLE }, 1);
+    const size_t len = avrcp_answer(rc, b, (size_t)n, out, sizeof out, key);
+    if (len && write(fd, out, len) != (ssize_t)len) return -1;
+    if (*key >= AVRCP_KEY_VOLUME) *key = AVRCP_KEY_NONE;
+    /* Only the volume at the start: turning it down later is the user's choice */
+    if (known || rc->remote != 1 || rc->percent >= LOW) return 0;
+    tgc_log('I', "kb_headphones", "their volume was %d%%: raised to %d%%", rc->percent, AUDIBLE);
+    avrcp_volume(rc, AUDIBLE);
+    return 0;
 }
+
+/* Sends what is due: the play state when it changed, the volume, the wish to hear of its changes */
+static int remote_send(int fd, avrcp *rc, int status)
+{
+    uint8_t b[32];
+    size_t n = avrcp_status(rc, status, b, sizeof b);
+    if (n && write(fd, b, n) != (ssize_t)n) return -1;
+    while ((n = avrcp_next(rc, b, sizeof b))) if (write(fd, b, n) != (ssize_t)n) return -1;
+    return 0;
+}
+
+static atomic_int g_delay_ms = -1;
+int a2dp_delay_ms(void) { return g_delay_ms; }
 
 /* Reads one control message. A request of theirs is answered: 0, or -1 when it ends the playback. Else its length. */
 static int control(int fd, uint8_t *b, int max)
@@ -81,6 +86,11 @@ static int control(int fd, uint8_t *b, int max)
     if (b[1] == DISCOVER) { r[2] = OUR_SEP << 2; len = 4; }
     else if (b[1] == GET_CAPS || b[1] == GET_ALL_CAPS) { memcpy(r + 2, caps, sizeof caps); len += sizeof caps; }
     else if (b[1] != DELAY && b[1] != CLOSE && b[1] != SUSPEND && b[1] != ABORT) r[0] = b[0] | 1;
+    if (b[1] == DELAY && n >= 5) {
+        const int ms = (b[3] << 8 | b[4]) / 10;
+        if (ms != g_delay_ms) tgc_log('I', "kb_headphones", "they report a delay of %d ms", ms);
+        g_delay_ms = ms;
+    }
     if (write(fd, r, len) != (ssize_t)len) return -1;
     return b[1] == CLOSE || b[1] == SUSPEND || b[1] == ABORT ? -1 : 0;
 }
@@ -110,7 +120,7 @@ static int64_t now_us(void)
     return t.tv_sec * 1000000LL + t.tv_nsec / 1000;
 }
 
-int a2dp_play(const device *d, int (*next)(int16_t *pcm), char *err, size_t en)
+int a2dp_play(const device *d, int (*next)(int16_t *pcm), int (*pressed)(int key), char *err, size_t en)
 {
     void *lib = dlopen("libsbc.so", RTLD_NOW);
     int (*init)(sbc *, unsigned long) = lib ? (int (*)(sbc *, unsigned long))dlsym(lib, "sbc_init") : NULL;
@@ -119,7 +129,8 @@ int a2dp_play(const device *d, int (*next)(int16_t *pcm), char *err, size_t en)
     void (*finish)(sbc *) = lib ? (void (*)(sbc *))dlsym(lib, "sbc_finish") : NULL;
     sbc s = { 0 };
     uint8_t b[672], seps[64];
-    int media = -1, remote = -1, rc = -1, sep = 0, bitpool = 0;
+    int media = -1, remote = -1, rc = -1, sep = 0, bitpool = 0, reports = 0;
+    avrcp buttons;
     if (!init || !encode || !finish || init(&s, 0)) return bt_fail(err, en, "The goggles' sound encoder is missing");
     const int fd = connect_to(d, 25, 20000, err, en);
     if (fd < 0) { finish(&s); return -1; }
@@ -131,20 +142,24 @@ int a2dp_play(const device *d, int (*next)(int16_t *pcm), char *err, size_t en)
     for (int i = 0; i + 1 < n && !bitpool; i += 2) {
         if ((seps[i] & 2) || seps[i + 1] >> 4 || !(seps[i + 1] & 8)) continue;    /* in use, not audio, not a sink */
         sep = seps[i] & 0xfc;
-        const int c = request(fd, GET_CAPS, (uint8_t[]){ (uint8_t)sep }, 1, b, sizeof b);
+        int c = request(fd, GET_ALL_CAPS, (uint8_t[]){ (uint8_t)sep }, 1, b, sizeof b);
+        if (c <= 0) c = request(fd, GET_CAPS, (uint8_t[]){ (uint8_t)sep }, 1, b, sizeof b);
         bitpool = c > 0 ? sbc_bitpool(b + 2, c) : 0;
+        reports = c > 0 && caps_have(b + 2, c, 8);
     }
     if (!bitpool) goto out;
     if (bitpool > BITPOOL) bitpool = BITPOOL;
     /* 44.1 kHz, stereo, 16 blocks, 8 subbands, loudness */
-    if (request(fd, SET_CONFIG, (uint8_t[]){ (uint8_t)sep, OUR_SEP << 2, 1, 0, 7, 6, 0, 0, 0x22, 0x15, 2, (uint8_t)bitpool }, 12, b, sizeof b) < 0 ||
+    const uint8_t config[] = { (uint8_t)sep, OUR_SEP << 2, 1, 0, 7, 6, 0, 0, 0x22, 0x15, 2, (uint8_t)bitpool, 8, 0 };    /* 8: tell us your delay */
+    g_delay_ms = -1;
+    if (((!reports || request(fd, SET_CONFIG, config, 14, b, sizeof b) < 0) && request(fd, SET_CONFIG, config, 12, b, sizeof b) < 0) ||
         request(fd, OPEN, (uint8_t[]){ (uint8_t)sep }, 1, b, sizeof b) < 0) goto out;
     if ((media = connect_to(d, 25, 20000, err, en)) < 0) goto out;
     if (request(fd, START, (uint8_t[]){ (uint8_t)sep }, 1, b, sizeof b) < 0) goto out;
 
     char ignored[64];
-    remote = connect_to(d, REMOTE_PSM, 3000, ignored, sizeof ignored);
-    if (remote >= 0) remote_ask(remote, 3, NOTIFY, (uint8_t[]){ VOLUME_CHANGED, 0, 0, 0, 0 }, 5);
+    remote = connect_to(d, AVCTP_PSM, 3000, ignored, sizeof ignored);
+    avrcp_init(&buttons);
     s.freq = 2; s.blocks = 3; s.subbands = 1; s.mode = 2; s.alloc = 0; s.bitpool = (uint8_t)bitpool;
     const size_t frame = 12 + 2 * (size_t)bitpool;
     const int64_t t0 = now_us();
@@ -166,7 +181,13 @@ int a2dp_play(const device *d, int (*next)(int16_t *pcm), char *err, size_t en)
             if (b[1]) bt_fail(err, en, "The headphones ended it (%d)", b[1]);
             goto out;
         }
-        if (remote >= 0 && poll(&(struct pollfd){ remote, POLLIN, 0 }, 1, 0) > 0 && remote_read(remote) < 0) { close(remote); remote = -1; }
+        int key = AVRCP_KEY_NONE, gone = remote >= 0 && poll(&(struct pollfd){ remote, POLLIN, 0 }, 1, 0) > 0 && remote_read(remote, &buttons, &key) < 0;
+        const int status = pressed ? pressed(key) : AVRCP_PLAYING;
+        if (remote >= 0 && (gone || remote_send(remote, &buttons, status))) {
+            tgc_log('W', "kb_headphones", "no buttons any more: %s", strerror(errno));
+            close(remote);
+            remote = -1;
+        }
         const int64_t wait = t0 + (int64_t)(seq + 1) * PER_PACKET * SAMPLES * 1000000 / 44100 - now_us();
         if (wait > 0) usleep((useconds_t)wait);
     }

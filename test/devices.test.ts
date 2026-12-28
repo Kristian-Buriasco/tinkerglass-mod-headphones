@@ -13,7 +13,7 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const run = (name: string) => {
   const bin = join(TMP, name);
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-std=gnu11", "-o", bin, resolve(HERE, `${name}_test.c`), "-lm"]);
+  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-std=gnu11", "-o", bin, resolve(HERE, `${name}_test.c`), resolve(HERE, "../avrcp.c"), "-lm"]);
   execFileSync(bin, { stdio: "inherit" });
 };
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- The play/pause button of the headphones plays and pauses the clip in the album. AirPods also pause it when you take one out, if they do that with your phone.
+- Album sound uses the delay the headphones report, so headphones other than AirPods can be in step with the picture too. Without a report it stays as it was.
+- The button code comes from the Jellyfin mod by skermiebroTech (same licence).
+
 ## 0.4.2
 
 From the findings of the mod review:

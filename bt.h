@@ -17,8 +17,11 @@ int bt_start(const char *log, int wait, char *const argv[]);
 int bt_pair(device *d, char *err, size_t en);                          /* fills in the key */
 void bt_forget(const device *d);
 
-/* next: fills 640 stereo samples of 44.1 kHz audio, 0 at the end */
-int a2dp_play(const device *d, int (*next)(int16_t *pcm), char *err, size_t en);
+/* next: fills 640 stereo samples of 44.1 kHz audio, 0 at the end.
+ * pressed: called after each block with the button they pressed (AVRCP_KEY_ of avrcp.h, mostly none); returns what
+ * they are told: AVRCP_STOPPED, _PLAYING or _PAUSED. NULL: no buttons */
+int a2dp_play(const device *d, int (*next)(int16_t *pcm), int (*pressed)(int key), char *err, size_t en);
+int a2dp_delay_ms(void);        /* from a packet to its sound, as they report it; -1: they did not */
 int bt_fail(char *err, size_t en, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 int bt_wait(int fd, short events, int ms);   /* 1 ready, 0 timeout or bt_stop */
 #endif

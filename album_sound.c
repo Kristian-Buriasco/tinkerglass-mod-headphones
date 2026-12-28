@@ -27,8 +27,6 @@
 
 TG_MOD("kb_headphones");
 
-#define STARTED 5       /* PlayerManager's state; the others: 4 prepared, 6 paused, 9 stopped, 12 at the end, 14 released */
-
 static const tg_host *g_host;
 static shared *g_shared;
 static player *g_player;                /* the start of g_shared */
@@ -138,8 +136,8 @@ __attribute__((visibility("default"))) long gls_player_curtime_notify(int ms)
 __attribute__((visibility("default"))) long gls_player_state_notify(int state)
 {
     REAL(notify_fn, "gls_player_state_notify")
-    const int playing = state == STARTED;
-    if (g_player) { put(NULL, &playing, 0); if (playing) want(); }
+    const int playing = state == STATE_STARTED;
+    if (g_player) { __atomic_store_n(&g_shared->state, state, __ATOMIC_RELEASE); put(NULL, &playing, 0); if (playing) want(); }
     return real ? real(state) : 0;
 }
 
@@ -190,11 +188,26 @@ static void watch_drone(void *root)
     __atomic_store_n(&g_shared->drone_us, now, __ATOMIC_RELEASE);
 }
 
+/* UI thread, as the goggles' own OK button: a press on the headphones plays or pauses the clip */
+static void buttons(void)
+{
+    static void (*set)(int);
+    static uint32_t seen;
+    static int looked;
+    const uint32_t have = __atomic_load_n(&g_shared->presses, __ATOMIC_ACQUIRE);
+    if (!looked) { looked = 1; seen = have; *(void **)&set = dlsym(RTLD_DEFAULT, "gls_player_set_play_pause"); }
+    if (have == seen) return;
+    seen = have;
+    const int play = __atomic_load_n(&g_shared->play, __ATOMIC_RELAXED), state = __atomic_load_n(&g_shared->state, __ATOMIC_ACQUIRE);
+    if (!set || state != (play ? STATE_PAUSED : STATE_STARTED)) return;     /* closed, or done already */
+    set(play);
+}
+
 __attribute__((visibility("default"))) int CoreRoot__DoesNeedUpdate(void *root)      /* every round of the UI's loop */
 {
     typedef int (*update_fn)(void *);
     REAL(update_fn, "CoreRoot__DoesNeedUpdate")
-    if (g_shared) watch_drone(root);
+    if (g_shared) { watch_drone(root); buttons(); }
     return real ? real(root) : 0;
 }
 
@@ -236,6 +249,7 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host)
     shared *s = m;
     s->p.seq &= ~1u;                    /* the UI was killed while writing */
     s->p.playing = 0;
+    s->state = 0;
     s->drone = -1;
     g_host = host;
     sem_init(&g_wanted, 0, 0);

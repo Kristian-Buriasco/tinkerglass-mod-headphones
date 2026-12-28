@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+#include "avrcp.h"
 
 #define PLAYER_FILE "player"            /* in the mod's run folder, mapped by both */
 
@@ -30,7 +31,20 @@ typedef struct {
     int64_t drone_us;                   /* when that was true */
     uint32_t nnotes;                    /* counts up; the last NOTES are in the ring */
     note ring[NOTES];
+    int32_t state;                      /* of DJI's player */
+    int32_t play;                       /* the headphones' button: 1 play, 0 pause; from album.c */
+    uint32_t presses;                   /* counts up with each one */
 } shared;
+
+enum { STATE_STARTED = 5, STATE_PAUSED = 6 };       /* the others: 4 prepared, 9 stopped, 12 at the end, 14 released */
+
+/* What a button means in this state: 1 play, 0 pause, -1 nothing. Headphones that do not follow the state always send
+ * "play"; ones that come off the ear send "pause", also in a pause. */
+static inline int button_play(int key, int state)
+{
+    if (state == STATE_PAUSED) return key == AVRCP_KEY_PLAY ? 1 : -1;
+    return state == STATE_STARTED && (key == AVRCP_KEY_PLAY || key == AVRCP_KEY_PAUSE || key == AVRCP_KEY_STOP) ? 0 : -1;
+}
 
 /* An old answer is worth nothing, except "connected": that holds until the UI says otherwise */
 static inline int drone_state(const shared *s, int64_t now_us)

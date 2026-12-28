@@ -6,6 +6,7 @@ Pairs AirPods and other Bluetooth headphones with the Goggles 3 (01.00.1600): Mo
 - **Saved**: connect the ones to use, play a test melody, or forget them. The label tells whether they are connected.
 - **Album**: clips recorded with sound (AAC) play with it. Connecting takes a few seconds with the first clip. Slow motion and fast
   forward are silent.
+- **Buttons**: play/pause on the headphones plays and pauses the clip. Next and previous do nothing.
 - **Beeps**: the goggles' beeps play in the headphones too while they are connected, a moment later than the buzzer.
 - **Settings**: Stay connected, Beeps in the headphones, Headphone volume. The goggles' own volume does not change the headphones.
 - With Stay connected on, opening the app or the first clip with sound connects them, and they stay connected. When they leave, the
@@ -22,7 +23,7 @@ A [tinkerglass](https://tinkerglass.org) mod for the DJI Goggles 3 on firmware 0
 
 - Tried on one pair of goggles with AirPods Pro: pairing, the test melody, beeps, headphone volume, staying connected and album
   sound (with pause and resume) work.
-- Not tried yet: other headphones, and Bluetooth turning off when a drone connects. **Do not fly with it.**
+- Not tried yet: the play/pause button, other headphones, and Bluetooth turning off when a drone connects. **Do not fly with it.**
 - The Jellyfin mod has its own Bluetooth sound and starts DJI's `bluetoothd`. This mod does not start while that runs: restart the goggles to switch from Jellyfin's Bluetooth to this one. The two have not been tried together.
 - Use "Try until restart" first.
 
@@ -40,4 +41,6 @@ headphones' own volume once if that is near zero (AVRCP): AirPods start silent f
 mod's data folder, readable by root only.
 
 For the album, a preload (`album_sound.c`) notes which clip DJI's player opens, its state and its position. `headphones album`
-reads the AAC track from the same file, decodes it with DJI's `libAACdec.so` and keeps in step with the position.
+reads the AAC track from the same file, decodes it with DJI's `libAACdec.so` and keeps in step with the position, ahead of it by the
+delay the headphones report (150 ms if they report none). The buttons arrive over AVRCP (`avrcp.c`, from the Jellyfin mod);
+the preload then calls the same function of DJI's player as the goggles' own button.

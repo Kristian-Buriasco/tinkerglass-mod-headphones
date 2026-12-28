@@ -36,5 +36,6 @@ int main(void)
     assert(sbc_bitpool(pods, sizeof pods) == 0x35);
     assert(sbc_bitpool(pods, 8) == 0);                /* cut short */
     assert(sbc_bitpool(aac, sizeof aac) == 0);
+    assert(caps_have(pods, sizeof pods, 8) && !caps_have(pods, 11, 8) && !caps_have(aac, sizeof aac, 8));
     return 0;
 }

@@ -87,6 +87,35 @@ static int loud(const int16_t *p, int from, int to)
     return m;
 }
 
+static void buttons(void)
+{
+    enum { PLAY = AVRCP_KEY_PLAY, PAUSE = AVRCP_KEY_PAUSE };
+    assert(button_play(PLAY, STATE_PAUSED) == 1 && button_play(PAUSE, STATE_STARTED) == 0);
+    assert(button_play(PLAY, STATE_STARTED) == 0);                  /* they do not follow the state */
+    assert(button_play(PAUSE, STATE_PAUSED) == -1);                 /* off the ear in a pause */
+    assert(button_play(PLAY, 14) == -1 && button_play(AVRCP_KEY_NEXT, STATE_STARTED) == -1);
+
+    avrcp t;
+    int key;
+    uint8_t out[512];
+    avrcp_init(&t);
+    const uint8_t press[] = { 0x10, 0x11, 0x0e, 0, 0x48, 0x7c, 0x44, 0 }, release[] = { 0x20, 0x11, 0x0e, 0, 0x48, 0x7c, 0xc4, 0 };
+    assert(avrcp_answer(&t, press, sizeof press, out, sizeof out, &key) == 8 && key == PLAY && out[0] == 0x12 && out[3] == 9);
+    assert(avrcp_answer(&t, release, sizeof release, out, sizeof out, &key) == 8 && key == 0);
+    /* their volume at the start is 0: raised once */
+    const uint8_t volume[] = { 0x12, 0x11, 0x0e, 0x0f, 0x48, 0, 0, 0x19, 0x58, 0x31, 0, 0, 2, 0x0d, 0 };
+    assert(avrcp_next(&t, out, sizeof out) == 18 && !avrcp_next(&t, out, sizeof out));
+    assert(!avrcp_answer(&t, volume, sizeof volume, out, sizeof out, &key) && t.remote == 1 && t.percent == 0);
+    avrcp_volume(&t, 40);
+    assert(avrcp_next(&t, out, sizeof out) == 14 && out[9] == 0x50 && out[13] == 50 && !avrcp_next(&t, out, sizeof out));
+    for (size_t n = 0; n < sizeof volume; n++) {                    /* cut short: nothing is read past the end */
+        uint8_t *cut = malloc(n ? n : 1);
+        memcpy(cut, volume, n);
+        avrcp_answer(&t, cut, n, out, sizeof out, &key);
+        free(cut);
+    }
+}
+
 static void beeps(void)
 {
     static shared s;
@@ -114,6 +143,7 @@ static void beeps(void)
 int main(int argc, char **argv)
 {
     beeps();
+    buttons();
     clip c;
     uint8_t b[CLIP_FRAME_BYTES];
     if (argc == 3) {

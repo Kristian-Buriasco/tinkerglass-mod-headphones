@@ -18,8 +18,8 @@
 #include "clip.h"
 #include "follow.h"
 
-/* From a packet's sending to its sound. shortcut: a typical value for AirPods; use their AVDTP delay reports if others are off */
-#define AHEAD 0.18
+/* From a packet's sending to its sound, for headphones that do not report their delay; ours: the way to them */
+enum { DELAY_MS = 150, OURS_MS = 30, DELAY_MAX_MS = 1000 };
 #define IDLE_US 30000000
 
 /* DJI's libAACdec.so (Fraunhofer) */
@@ -31,7 +31,7 @@ static int (*aac_decode)(void *, int16_t *, int size, unsigned flags);
 static const aac_info *(*aac_stream)(void *);
 static void (*aac_close)(void *);
 
-static const shared *g_shared;
+static shared *g_shared;
 static beeper g_beeper;
 static void (*g_up)(void);
 static int g_connected, g_sounds;
@@ -171,11 +171,28 @@ static int melody_mix(int16_t *pcm)
     return 1;
 }
 
+static int pressed(int key)
+{
+    const int state = __atomic_load_n(&g_shared->state, __ATOMIC_ACQUIRE), play = key ? button_play(key, state) : -1;
+    if (key) tgc_log('I', "kb_headphones", "button %d in state %d: %s", key, state, play < 0 ? "nothing" : play ? "play" : "pause");
+    if (play >= 0) {
+        __atomic_store_n(&g_shared->play, play, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_shared->presses, g_shared->presses + 1, __ATOMIC_RELEASE);
+    }
+    return state == STATE_STARTED ? AVRCP_PLAYING : state == STATE_PAUSED ? AVRCP_PAUSED : AVRCP_STOPPED;
+}
+
+static double ahead(void)
+{
+    const int ms = a2dp_delay_ms();
+    return ((ms < 0 || ms > DELAY_MAX_MS ? DELAY_MS : ms) + OURS_MS) / 1000.0;
+}
+
 static int next(int16_t *pcm)
 {
     const int sound = look();
     const int64_t now = now_us();
-    const double speed = sound ? follow_step(&g_follow, &g_now, now, AHEAD) : 0;
+    const double speed = sound ? follow_step(&g_follow, &g_now, now, ahead()) : 0;
     if (!(g_connected++ % 70)) g_up();                  /* about once a second */
     if (speed > 0) { album_render(pcm, 640, &g_follow.cur, speed); g_used = now; }
     else memset(pcm, 0, 640 * 4);
@@ -200,9 +217,9 @@ int album_follow(const char *run, const device *all, int n, int stay, void (*up)
 {
     char path[TGC_PATH_MAX];
     tgc_join(path, sizeof path, run, PLAYER_FILE);
-    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    const int fd = open(path, O_RDWR | O_CLOEXEC);
     struct stat st;
-    void *m = fd >= 0 && !fstat(fd, &st) && st.st_size >= (off_t)sizeof(shared) ? mmap(NULL, sizeof(shared), PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+    void *m = fd >= 0 && !fstat(fd, &st) && st.st_size >= (off_t)sizeof(shared) ? mmap(NULL, sizeof(shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
     if (m == MAP_FAILED) return bt_fail(err, en, "The album is not playing");
     if (aac_load()) return bt_fail(err, en, "The goggles' sound decoder is missing");
@@ -220,7 +237,7 @@ int album_follow(const char *run, const device *all, int n, int stay, void (*up)
         usleep(50000);
     }
     if (drone_state(g_shared, now_us()) == 1) return stay == 2 ? bt_fail(err, en, "A drone is connected: Bluetooth stays off") : 0;
-    const int rc = bt_on(run, all, n, err, en) || a2dp_play(&all[0], next, err, en);
+    const int rc = bt_on(run, all, n, err, en) || a2dp_play(&all[0], next, pressed, err, en);
     bt_off();
     return rc ? -1 : 0;
 }

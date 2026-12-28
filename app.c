@@ -307,7 +307,7 @@ static int play(void)
 {
     char err[128] = "";
     if (!g_nmine) { fprintf(stderr, "no headphones chosen\n"); return 1; }
-    const int rc = bt_on(g_run, g_mine, g_nmine, err, sizeof err) || a2dp_play(&g_mine[0], from_stdin, err, sizeof err);
+    const int rc = bt_on(g_run, g_mine, g_nmine, err, sizeof err) || a2dp_play(&g_mine[0], from_stdin, NULL, err, sizeof err);
     bt_off();
     if (rc) fprintf(stderr, "%s\n", err);
     return rc != 0;

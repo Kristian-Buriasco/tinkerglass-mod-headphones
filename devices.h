@@ -82,6 +82,13 @@ static inline int dev_format(const device *d, int n, char *out, size_t size)
     return (int)at;
 }
 
+/* 1 when an AVDTP capability answer names the service category */
+static inline int caps_have(const uint8_t *caps, int n, int category)
+{
+    for (int i = 0; i + 1 < n; i += 2 + caps[i + 1]) if (caps[i] == category) return 1;
+    return 0;
+}
+
 /* The SBC block of an AVDTP capability answer: its highest bitpool, 0 when there is none */
 static inline int sbc_bitpool(const uint8_t *caps, int n)
 {
