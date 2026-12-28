@@ -23,15 +23,25 @@ A [tinkerglass](https://tinkerglass.org) mod for the DJI Goggles 3 on firmware 0
 
 - Tried on one pair of goggles with AirPods Pro: pairing, the test melody, beeps, headphone volume, staying connected and album
   sound (with pause and resume) work.
-- Not tried yet: the play/pause button, other headphones, and Bluetooth turning off when a drone connects. **Do not fly with it.**
+- Not tried yet: the play/pause button, sound from another mod, other headphones, and Bluetooth turning off when a drone connects. **Do not fly with it.**
 - The Jellyfin mod has its own Bluetooth sound and starts DJI's `bluetoothd`. This mod does not start while that runs: restart the goggles to switch from Jellyfin's Bluetooth to this one. The two have not been tried together.
 - Use "Try until restart" first.
 
 ## Sound from another mod
 
-`mods/kb_headphones/bin/headphones play`, with `TG_DATA_DIR` and `TG_RUN_DIR` set to this mod's folders, sends stdin
-(44.1 kHz, stereo, 16-bit little endian) to the chosen headphones. It ends with the input, and exits with 1 and a sentence on
-stderr when it cannot play.
+Your mod does not need Bluetooth code. Add `"requires": { "kb_headphones": "^0.6.0" }` to its `mod.json`, copy
+[sound.h](sound.h), and:
+
+1. `sound_connect()` to this mod's run folder. If that fails, start `mods/kb_headphones/bin/headphones connect` (with
+   `TG_DATA_DIR` and `TG_RUN_DIR` set to this mod's folders) and try again for a few seconds.
+2. `sound_wait()` for a question. It says when the block will be heard, for keeping a picture in step, and which button was pressed.
+3. Answer with one `sound_block`: 640 frames of 44.1 kHz stereo, and whether you are playing, paused or stopped.
+
+Up to four programs can be connected; what they play is mixed with the clips and beeps. Buttons go to the one that is playing. The
+connection ends when Bluetooth turns off, for example because a drone connected.
+
+For a quick try, `headphones play` with the same two variables plays its stdin (44.1 kHz, stereo, 16-bit little endian) and connects
+the headphones first if needed. It ends with the input, and exits with 1 and a sentence on stderr when it cannot play.
 
 ## How it works
 

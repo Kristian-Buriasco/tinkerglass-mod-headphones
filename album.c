@@ -17,9 +17,12 @@
 #include "bt.h"
 #include "clip.h"
 #include "follow.h"
+#include "mix.h"
+#include "sound.h"
 
 /* From a packet's sending to its sound, for headphones that do not report their delay; ours: the way to them */
 enum { DELAY_MS = 150, OURS_MS = 30, DELAY_MAX_MS = 1000 };
+#define BLOCK_US (SOUND_FRAMES * 1000000LL / 44100)
 #define IDLE_US 30000000
 
 /* DJI's libAACdec.so (Fraunhofer) */
@@ -171,9 +174,17 @@ static int melody_mix(int16_t *pcm)
     return 1;
 }
 
+_Static_assert((int)SOUND_KEY_PREV == (int)AVRCP_KEY_PREV && (int)SOUND_PAUSED == (int)AVRCP_PAUSED && (int)SOUND_PLAYING == (int)AVRCP_PLAYING, "sound.h has the values of avrcp.h");
+
+/* The buttons are for another mod that plays, else for the clip, else for another mod in a pause */
 static int pressed(int key)
 {
-    const int state = __atomic_load_n(&g_shared->state, __ATOMIC_ACQUIRE), play = key ? button_play(key, state) : -1;
+    const int state = __atomic_load_n(&g_shared->state, __ATOMIC_ACQUIRE), other = sound_status();
+    if (other == SOUND_PLAYING || (other && state != STATE_STARTED && state != STATE_PAUSED)) {
+        if (key && key <= AVRCP_KEY_PREV) sound_press(key);
+        return other;
+    }
+    const int play = key ? button_play(key, state) : -1;
     if (key) tgc_log('I', "kb_headphones", "button %d in state %d: %s", key, state, play < 0 ? "nothing" : play ? "play" : "pause");
     if (play >= 0) {
         __atomic_store_n(&g_shared->play, play, __ATOMIC_RELAXED);
@@ -197,6 +208,7 @@ static int next(int16_t *pcm)
     if (speed > 0) { album_render(pcm, 640, &g_follow.cur, speed); g_used = now; }
     else memset(pcm, 0, 640 * 4);
     if (melody_mix(pcm)) g_used = now;
+    if (sound_mix(pcm, now + BLOCK_US + (int64_t)(ahead() * 1e6))) g_used = now;
     if (g_sounds != (speed > 0)) {
         g_sounds = speed > 0;
         tgc_log('I', "kb_headphones", "sound %s at %d ms (playing %d, speed %.2f, drone %d)", g_sounds ? "on" : "off", g_now.pos_ms, g_now.playing, g_follow.speed,
@@ -232,12 +244,14 @@ int album_follow(const char *run, const device *all, int n, int stay, void (*up)
         return 0;
     }
     tgc_log('I', "kb_headphones", "%s", stay ? "connecting" : "waiting for sound");
-    while (!look() && !stay) {                   /* the radio stays off for clips without sound */
+    if (sound_open(run)) tgc_log('W', "kb_headphones", "no sound from other mods: %s", strerror(errno));
+    while (!look() && !stay && !sound_waiting()) {                   /* the radio stays off for clips without sound */
         if (bt_stop || now_us() - g_used > IDLE_US) return 0;
         usleep(50000);
     }
     if (drone_state(g_shared, now_us()) == 1) return stay == 2 ? bt_fail(err, en, "A drone is connected: Bluetooth stays off") : 0;
     const int rc = bt_on(run, all, n, err, en) || a2dp_play(&all[0], next, pressed, err, en);
+    sound_close();
     bt_off();
     return rc ? -1 : 0;
 }

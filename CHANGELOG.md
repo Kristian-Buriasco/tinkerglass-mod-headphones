@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- Other mods can play through the headphones without Bluetooth code of their own: they copy `sound.h`, send sound, and get the delay and the headphones' buttons back. Pairing, volume and turning Bluetooth off for a drone stay in this mod.
+- `headphones play` uses the same way, so it also works while the headphones are already connected, and mixes with the beeps.
+
 ## 0.5.0
 
 - The play/pause button of the headphones plays and pauses the clip in the album. AirPods also pause it when you take one out, if they do that with your phone.

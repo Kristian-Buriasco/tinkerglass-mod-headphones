@@ -20,6 +20,7 @@
 #include "tgc.h"
 #include "album.h"
 #include "bt.h"
+#include "sound.h"
 
 enum { TAB_MINE, TAB_ADD, NTABS };
 enum { JOB_NONE, JOB_SCAN, JOB_PAIR, JOB_TEST, JOB_FORGET, JOB_USE };
@@ -128,10 +129,6 @@ static int take_radio(int is_album)
 static void leave_radio(void) { close(g_radio); g_radio = -1; }
 
 static void hold(const char *mode) { if (g_self[0]) bt_start("/dev/null", 0, (char *[]){ g_self, (char *)mode, NULL }); }
-
-/* ---- sound ----------------------------------------------------------------------------------------------- */
-
-static int from_stdin(int16_t *pcm) { return fread(pcm, 640 * 4, 1, stdin) == 1; }
 
 /* ---- jobs, on a thread of their own so that Back always works --------------------------------------------- */
 
@@ -303,14 +300,28 @@ static int app(void)
     return 0;
 }
 
+/* A program of another mod, or a pipe into this one: the process that holds the connection plays it */
 static int play(void)
 {
-    char err[128] = "";
+    static sound_block b = { .status = SOUND_PLAYING };
+    sound_ask q;
+    int pid = 0, asked = 0, fd, played = 0;
+    char why[128] = "";
     if (!g_nmine) { fprintf(stderr, "no headphones chosen\n"); return 1; }
-    const int rc = bt_on(g_run, g_mine, g_nmine, err, sizeof err) || a2dp_play(&g_mine[0], from_stdin, NULL, err, sizeof err);
-    bt_off();
-    if (rc) fprintf(stderr, "%s\n", err);
-    return rc != 0;
+    for (int i = 0; (fd = sound_connect(g_run)) < 0 && i < 50; i++) {
+        if (!asked && link_state(&pid, why) == LINK_NONE) { hold("connect"); asked = 1; }
+        usleep(100000);
+    }
+    while (fd >= 0 && !sound_wait(fd, &q)) {
+        if (fread(b.pcm, sizeof b.pcm, 1, stdin) != 1) { close(fd); return 0; }
+        if (write(fd, &b, sizeof b) != (ssize_t)sizeof b) break;
+        played = 1;
+    }
+    if (fd >= 0) close(fd);
+    usleep(300000);                     /* it writes the reason after it closes the socket */
+    link_state(&pid, why);
+    fprintf(stderr, "%s\n", why[0] ? why : played ? "The headphones are gone" : "Bluetooth is in use");
+    return 1;
 }
 
 static int64_t g_begun;
@@ -354,13 +365,14 @@ int main(int argc, char **argv)
     const int test = !strcmp(mode, "test"), stay = test || !strcmp(mode, "connect") ? 2 : !strcmp(mode, "stay");
     const int is_album = stay || !strcmp(mode, "album");
     load();
-    if (is_album || !strcmp(mode, "play")) {
+    if (!strcmp(mode, "play")) return play();
+    if (is_album) {
         signal(SIGTERM, on_signal);
         signal(SIGINT, on_signal);
         signal(SIGUSR1, on_signal);
-        if (take_radio(is_album)) { tgc_log('W', "kb_headphones", "already in use"); fprintf(stderr, "already in use\n"); return 1; }
+        if (take_radio(1)) { tgc_log('W', "kb_headphones", "already in use"); fprintf(stderr, "already in use\n"); return 1; }
         if (test) album_melody();
-        return is_album ? album(stay) : play();
+        return album(stay);
     }
     return app();
 }
