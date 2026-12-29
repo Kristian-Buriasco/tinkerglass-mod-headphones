@@ -128,7 +128,8 @@ static int take_radio(int is_album)
 
 static void leave_radio(void) { close(g_radio); g_radio = -1; }
 
-static void hold(const char *mode) { if (g_self[0]) bt_start("/dev/null", 0, (char *[]){ g_self, (char *)mode, NULL }); }
+static atomic_int g_left;               /* maybe tinkerglass ends us: then nothing may start */
+static void hold(const char *mode) { if (g_self[0] && !g_left) bt_start("/dev/null", 0, (char *[]){ g_self, (char *)mode, NULL }); }
 
 /* ---- jobs, on a thread of their own so that Back always works --------------------------------------------- */
 
@@ -162,6 +163,7 @@ static int run(int job, device *d, char *err, size_t en)       /* has the radio 
     if (!rc && job == JOB_PAIR) rc = bt_pair(d, err, en);
     if (!rc && job == JOB_FORGET) bt_forget(d);
     bt_off();
+    if ((rc || job == JOB_SCAN) && bt_barred && bt_barred()) return bt_fail(err, en, "A drone is connected: Bluetooth stays off");
     if (rc || job != JOB_PAIR) return rc;
     pthread_mutex_lock(&g_lock);
     rc = put_first(d);
@@ -277,7 +279,7 @@ static int app(void)
         tg_ui_present(ui);
 
         const int k = tg_ui_key(ui, job || link == LINK_WAIT ? 300 : 1000);
-        if (k == TG_UI_EXIT) break;
+        if (k == TG_UI_EXIT) { g_left = 1; break; }
         if (k == TG_UI_NONE) continue;
         if (!focus) {
             if (k == TG_UI_BACK) break;
@@ -286,7 +288,7 @@ static int app(void)
         } else if (k == TG_UI_UP || k == TG_UI_DOWN) sel[tab] = tg_ui_move(it, n, sel[tab], k == TG_UI_UP ? -1 : 1);
         else if (k == TG_UI_BACK || k == TG_UI_LEFT) focus = 0;
         else if (k == TG_UI_OK && !job) {
-            if (tab == TAB_MINE) { if (mine(ui, sel[tab])) break; continue; }
+            if (tab == TAB_MINE) { if ((g_left = mine(ui, sel[tab]))) break; continue; }
             pthread_mutex_lock(&g_lock);
             if (sel[tab]) begin(JOB_PAIR, &g_found[sel[tab] - 1]);
             else begin(JOB_SCAN, NULL);
@@ -365,12 +367,14 @@ int main(int argc, char **argv)
     const int test = !strcmp(mode, "test"), stay = test || !strcmp(mode, "connect") ? 2 : !strcmp(mode, "stay");
     const int is_album = stay || !strcmp(mode, "album");
     load();
+    album_open();                       /* without it: no album, and no drone to know of */
     if (!strcmp(mode, "play")) return play();
     if (is_album) {
         signal(SIGTERM, on_signal);
         signal(SIGINT, on_signal);
         signal(SIGUSR1, on_signal);
         if (take_radio(1)) { tgc_log('W', "kb_headphones", "already in use"); fprintf(stderr, "already in use\n"); return 1; }
+        load();                         /* the app may have saved while it had the radio */
         if (test) album_melody();
         return album(stay);
     }

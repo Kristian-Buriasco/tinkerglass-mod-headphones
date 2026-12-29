@@ -33,6 +33,7 @@ static int (*aac_fill)(void *, uint8_t **, const unsigned *, unsigned *left);
 static int (*aac_decode)(void *, int16_t *, int size, unsigned flags);
 static const aac_info *(*aac_stream)(void *);
 static void (*aac_close)(void *);
+static int (*aac_param)(void *, int param, int value);          /* may be missing */
 
 static shared *g_shared;
 static beeper g_beeper;
@@ -70,6 +71,7 @@ static int aac_load(void)
     *(void **)&aac_decode = dlsym(l, "aacDecoder_DecodeFrame");
     *(void **)&aac_stream = dlsym(l, "aacDecoder_GetStreamInfo");
     *(void **)&aac_close = dlsym(l, "aacDecoder_Close");
+    *(void **)&aac_param = dlsym(l, "aacDecoder_SetParam");
     return aac_open && aac_config && aac_fill && aac_decode && aac_stream && aac_close ? 0 : -1;
 }
 
@@ -117,7 +119,9 @@ int album_load(const char *path)
     g_rate = g_len = 0;
     if (clip_open(&g_clip, path)) return -1;
     n = (unsigned)g_clip.asc_len;
-    if (!(g_aac = aac_open(0, 1)) || aac_config(g_aac, &asc, &n)) { clip_close(&g_clip); return -1; }
+    g_aac = aac_open(0, 1);
+    if (g_aac && aac_param) { aac_param(g_aac, 0x0004, 0); aac_param(g_aac, 0x0100, 1); }      /* no limiter, simple concealment: both delay the sound */
+    if (!g_aac || aac_config(g_aac, &asc, &n)) { clip_close(&g_clip); return -1; }
     for (int k = 0; k < 4 && k < g_clip.n && !g_len; k++) decode(k);
     if (!g_len) { clip_close(&g_clip); return -1; }
     return 0;
@@ -199,43 +203,53 @@ static double ahead(void)
     return ((ms < 0 || ms > DELAY_MAX_MS ? DELAY_MS : ms) + OURS_MS) / 1000.0;
 }
 
-static int next(int16_t *pcm)
+/* at: when this block is due; in a short catch-up that is before now */
+static int next(int16_t *pcm, int64_t at)
 {
     const int sound = look();
     const int64_t now = now_us();
-    const double speed = sound ? follow_step(&g_follow, &g_now, now, ahead()) : 0;
+    static double before;
+    if (ahead() != before) { before = ahead(); g_follow.on = 0; }       /* they reported another delay: jump, do not creep */
+    const double speed = sound ? follow_step(&g_follow, &g_now, at, ahead()) : 0;
     if (!(g_connected++ % 70)) g_up();                  /* about once a second */
     if (speed > 0) { album_render(pcm, 640, &g_follow.cur, speed); g_used = now; }
     else memset(pcm, 0, 640 * 4);
     if (melody_mix(pcm)) g_used = now;
-    if (sound_mix(pcm, now + BLOCK_US + (int64_t)(ahead() * 1e6))) g_used = now;
+    if (sound_mix(pcm, at + BLOCK_US + (int64_t)(ahead() * 1e6))) g_used = now;
     if (g_sounds != (speed > 0)) {
         g_sounds = speed > 0;
         tgc_log('I', "kb_headphones", "sound %s at %d ms (playing %d, speed %.2f, drone %d)", g_sounds ? "on" : "off", g_now.pos_ms, g_now.playing, g_follow.speed,
                 drone_state(g_shared, now));
     }
-    if (__atomic_load_n(&g_shared->beeps, __ATOMIC_RELAXED)) beep_mix(&g_beeper, g_shared, pcm, 640, now);
+    if (__atomic_load_n(&g_shared->beeps, __ATOMIC_RELAXED)) beep_mix(&g_beeper, g_shared, pcm, 640, at);
     else g_beeper = (beeper){ .seen = __atomic_load_n(&g_shared->nnotes, __ATOMIC_ACQUIRE) };
     const double v = __atomic_load_n(&g_shared->volume, __ATOMIC_RELAXED) / 100.0;
     for (int i = 0; i < 640 * 2; i++) pcm[i] = (int16_t)(pcm[i] * v * v);       /* squared: even steps to the ear */
     const int drone = drone_state(g_shared, now);
-    if (drone == 1) { tgc_log('I', "kb_headphones", "a drone connected: Bluetooth off"); return 0; }
+    if (drone == 1) return 0;
     if (now - g_used < IDLE_US || (!drone && __atomic_load_n(&g_shared->keep, __ATOMIC_RELAXED))) return 1;
     tgc_log('I', "kb_headphones", "30 s without sound: Bluetooth off%s", drone ? " (drone link not known)" : "");
     return 0;
 }
 
-int album_follow(const char *run, const device *all, int n, int stay, void (*up)(void), char *err, size_t en)
+static int drone(void) { return drone_state(g_shared, now_us()) == 1; }
+
+int album_open(void)
 {
-    char path[TGC_PATH_MAX];
-    tgc_join(path, sizeof path, run, PLAYER_FILE);
-    const int fd = open(path, O_RDWR | O_CLOEXEC);
+    const int fd = open(PLAYER_FILE, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
     void *m = fd >= 0 && !fstat(fd, &st) && st.st_size >= (off_t)sizeof(shared) ? mmap(NULL, sizeof(shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
-    if (m == MAP_FAILED) return bt_fail(err, en, "The album is not playing");
-    if (aac_load()) return bt_fail(err, en, "The goggles' sound decoder is missing");
+    if (m == MAP_FAILED) return -1;
     g_shared = m;
+    bt_barred = drone;
+    return 0;
+}
+
+int album_follow(const char *run, const device *all, int n, int stay, void (*up)(void), char *err, size_t en)
+{
+    if (!g_shared) return bt_fail(err, en, "The album is not playing");
+    if (aac_load()) return bt_fail(err, en, "The goggles' sound decoder is missing");
     g_up = up;
     g_used = now_us();
     g_beeper.seen = g_shared->nnotes;
@@ -246,12 +260,15 @@ int album_follow(const char *run, const device *all, int n, int stay, void (*up)
     tgc_log('I', "kb_headphones", "%s", stay ? "connecting" : "waiting for sound");
     if (sound_open(run)) tgc_log('W', "kb_headphones", "no sound from other mods: %s", strerror(errno));
     while (!look() && !stay && !sound_waiting()) {                   /* the radio stays off for clips without sound */
-        if (bt_stop || now_us() - g_used > IDLE_US) return 0;
+        if (bt_ended() || now_us() - g_used > IDLE_US) return 0;
         usleep(50000);
     }
-    if (drone_state(g_shared, now_us()) == 1) return stay == 2 ? bt_fail(err, en, "A drone is connected: Bluetooth stays off") : 0;
-    const int rc = bt_on(run, all, n, err, en) || a2dp_play(&all[0], next, pressed, err, en);
+    int rc = bt_on(run, all, n, err, en) || a2dp_play(&all[0], next, pressed, err, en);
     sound_close();
     bt_off();
+    if (drone()) {
+        tgc_log('I', "kb_headphones", "a drone connected: Bluetooth off");
+        rc = rc && stay == 2 ? bt_fail(err, en, "A drone is connected: Bluetooth stays off") : 0;
+    }
     return rc ? -1 : 0;
 }

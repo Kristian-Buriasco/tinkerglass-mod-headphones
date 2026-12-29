@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.1
+
+From two reviews of the code and a simulator:
+
+- A connected drone now also stops a scan, pairing, forgetting and a connection that is still being made, within a fraction of a second (a scan: 1.3 seconds). Before, Bluetooth could stay on for up to 40 seconds.
+- "Drone connected" also holds when the goggles' menu program restarts.
+- What DJI's player does is passed on in RAM, no longer through a file on the goggles' storage.
+- Clips: no more half a second of silence after a short pause, and the sound is closer to the picture: about 36 ms less delay in the decoder (measured with DJI's own), and a delay that the headphones report late counts at once.
+- After a short hang the sound is back in step with the picture at once. Before, it could be up to 0.15 seconds off for half a minute.
+- When a drone connected while Bluetooth was turning on, Bluetooth could stay on. It now always ends off (70 tries against a real Linux kernel; before, 5 failed).
+- When tinkerglass ends the app, it no longer starts the background process again.
+- `sound.h`: connecting never blocks, a fifth program is told at once instead of waiting forever, and one that hangs no longer keeps the headphones' buttons. Mods that copied the file should copy it again.
+
 ## 0.6.0
 
 - Other mods can play through the headphones without Bluetooth code of their own: they copy `sound.h`, send sound, and get the delay and the headphones' buttons back. Pairing, volume and turning Bluetooth off for a drone stay in this mod.

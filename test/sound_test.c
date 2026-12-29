@@ -36,12 +36,14 @@ int main(void)
     sound_press(SOUND_KEY_PAUSE);                           /* a has not answered: it gets the button with the next question */
     memset(pcm, 0, sizeof pcm);
     for (int i = 0; i < 1000; i++) assert(!sound_mix(pcm, 3000 + i) && !pcm[0]);                /* late: silence, no queue */
+    assert(sound_status() == SOUND_STOPPED);                /* and after a second the buttons are for others */
     assert(!sound_wait(a, &q) && q.heard_us == 2000 && q.key == 0);
     answer(a, SOUND_PLAYING, 1);
     assert(sound_mix(pcm, 5000) && pcm[0] == 1);
     assert(!sound_wait(a, &q) && q.heard_us == 5000 && q.key == SOUND_KEY_PAUSE);
     assert(!sound_wait(b, &q) && q.heard_us == 2000 && q.key == 0);
 
+    answer(b, SOUND_PAUSED, 5);                             /* b is back */
     assert(write(a, "half", 4) == 4);                       /* half a block, then gone */
     assert(!sound_mix(pcm, 6000));
     close(a);
@@ -51,7 +53,10 @@ int main(void)
 
     int more[6];
     for (int i = 0; i < 6; i++) more[i] = sound_connect(dir);
-    sound_mix(pcm, 9000);                                   /* 4 at most: the others wait */
+    sound_mix(pcm, 9000);                                   /* 4 at most, b is one: the others are told at once */
+    int served = 0;
+    for (int i = 0; i < 6; i++) if (more[i] >= 0 && !sound_wait(more[i], &q)) served++;
+    assert(served == 3);
     for (int i = 0; i < 6; i++) if (more[i] >= 0) close(more[i]);
     close(b);
     sound_mix(pcm, 9500);

@@ -37,7 +37,7 @@ Your mod does not need Bluetooth code. Add `"requires": { "kb_headphones": "^0.6
 2. `sound_wait()` for a question. It says when the block will be heard, for keeping a picture in step, and which button was pressed.
 3. Answer with one `sound_block`: 640 frames of 44.1 kHz stereo, and whether you are playing, paused or stopped.
 
-Up to four programs can be connected; what they play is mixed with the clips and beeps. Buttons go to the one that is playing. The
+Up to four programs can be connected (a fifth is disconnected at once); what they play is mixed with the clips and beeps. Buttons go to the one that is playing. The
 connection ends when Bluetooth turns off, for example because a drone connected.
 
 For a quick try, `headphones play` with the same two variables plays its stdin (44.1 kHz, stereo, 16-bit little endian) and connects

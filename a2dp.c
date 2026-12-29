@@ -120,7 +120,7 @@ static int64_t now_us(void)
     return t.tv_sec * 1000000LL + t.tv_nsec / 1000;
 }
 
-int a2dp_play(const device *d, int (*next)(int16_t *pcm), int (*pressed)(int key), char *err, size_t en)
+int a2dp_play(const device *d, int (*next)(int16_t *pcm, int64_t at_us), int (*pressed)(int key), char *err, size_t en)
 {
     void *lib = dlopen("libsbc.so", RTLD_NOW);
     int (*init)(sbc *, unsigned long) = lib ? (int (*)(sbc *, unsigned long))dlsym(lib, "sbc_init") : NULL;
@@ -162,10 +162,11 @@ int a2dp_play(const device *d, int (*next)(int16_t *pcm), int (*pressed)(int key
     avrcp_init(&buttons);
     s.freq = 2; s.blocks = 3; s.subbands = 1; s.mode = 2; s.alloc = 0; s.bitpool = (uint8_t)bitpool;
     const size_t frame = 12 + 2 * (size_t)bitpool;
-    const int64_t t0 = now_us();
+    int64_t t0 = now_us();
     int16_t pcm[PER_PACKET * SAMPLES * 2];
     bt_fail(err, en, "The connection dropped");
-    for (uint32_t seq = 0; !bt_stop && next(pcm); seq++) {
+#define SLOT(seq) (t0 + (int64_t)(seq) * PER_PACKET * SAMPLES * 1000000 / 44100)
+    for (uint32_t seq = 0; !bt_stop && next(pcm, SLOT(seq)); seq++) {
         const uint32_t ts = seq * PER_PACKET * SAMPLES;
         uint8_t p[13 + FRAME_MAX * PER_PACKET] = { 0x80, 96, (uint8_t)(seq >> 8), (uint8_t)seq, (uint8_t)(ts >> 24), (uint8_t)(ts >> 16),
                                                    (uint8_t)(ts >> 8), (uint8_t)ts, 0, 0, 0, 1, PER_PACKET };
@@ -188,8 +189,9 @@ int a2dp_play(const device *d, int (*next)(int16_t *pcm), int (*pressed)(int key
             close(remote);
             remote = -1;
         }
-        const int64_t wait = t0 + (int64_t)(seq + 1) * PER_PACKET * SAMPLES * 1000000 / 44100 - now_us();
+        const int64_t wait = SLOT(seq + 1) - now_us();
         if (wait > 0) usleep((useconds_t)wait);
+        else if (wait < -200000) t0 -= wait;        /* a stall longer than what they keep in store: go on from now, no burst */
     }
     request(fd, CLOSE, (uint8_t[]){ (uint8_t)sep }, 1, b, sizeof b);
     err[0] = 0;

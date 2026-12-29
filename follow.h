@@ -11,7 +11,7 @@
 #include <string.h>
 #include "avrcp.h"
 
-#define PLAYER_FILE "player"            /* in the mod's run folder, mapped by both */
+#define PLAYER_FILE "/tmp/kb_headphones.player"     /* mapped by both; in RAM, for it changes many times a second */
 
 typedef struct {
     uint32_t seq;                       /* odd while it is being written */

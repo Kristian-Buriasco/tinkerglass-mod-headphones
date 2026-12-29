@@ -11,6 +11,7 @@
  */
 #ifndef KB_SOUND_H
 #define KB_SOUND_H
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <sys/socket.h>
@@ -34,13 +35,13 @@ typedef struct {
     int16_t pcm[SOUND_FRAMES * 2];      /* 44.1 kHz, stereo */
 } sound_block;
 
-/* run: this mod's run folder. The socket, or -1 */
+/* run: this mod's run folder. The socket, or -1 (nothing listens, or too many wait); never blocks */
 static inline int sound_connect(const char *run)
 {
     struct sockaddr_un a = { .sun_family = AF_UNIX };
     if (snprintf(a.sun_path, sizeof a.sun_path, "%s/" SOUND_FILE, run) >= (int)sizeof a.sun_path) return -1;
     const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd >= 0 && !connect(fd, (struct sockaddr *)&a, sizeof a)) return fd;
+    if (fd >= 0 && !fcntl(fd, F_SETFL, O_NONBLOCK) && !connect(fd, (struct sockaddr *)&a, sizeof a) && !fcntl(fd, F_SETFL, 0)) return fd;
     if (fd >= 0) close(fd);
     return -1;
 }

@@ -104,6 +104,7 @@ static void put(const char *path, const int *playing, int pos_ms)
     __atomic_store_n(&g_player->seq, g_player->seq + 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     if (path) { g_player->clip++; snprintf(g_player->path, sizeof g_player->path, "%s", path); g_player->playing = 0; }
+    if (playing && *playing && !g_player->playing) g_player->pos_ms = -1;       /* the position from before the pause would spoil the speed */
     if (playing) g_player->playing = *playing;
     if (path || !playing) { g_player->pos_ms = pos_ms; g_player->at_us = now_us(); }
     __atomic_store_n(&g_player->seq, g_player->seq + 1, __ATOMIC_RELEASE);
@@ -233,7 +234,7 @@ __attribute__((visibility("default"))) void tg_mod_changed(int what)
 
 __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host)
 {
-    char files[400], run[400], data[400], path[512];
+    char files[400], run[400], data[400];
     if (host->path(TG_PATH_KIND_FILES, NULL, files, sizeof files) < 0 || host->path(TG_PATH_KIND_RUN, NULL, run, sizeof run) < 0 ||
         host->path(TG_PATH_KIND_DATA, NULL, data, sizeof data) < 0) return -1;
     snprintf(g_bin, sizeof g_bin, "%s/bin/headphones", files);
@@ -241,16 +242,15 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host)
     snprintf(g_saved, sizeof g_saved, "%s/devices", data);
     snprintf(g_env_data, sizeof g_env_data, "TG_DATA_DIR=%s", data);
     snprintf(g_env_run, sizeof g_env_run, "TG_RUN_DIR=%s", run);
-    snprintf(path, sizeof path, "%s/" PLAYER_FILE, run);
-    const int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    void *m = fd >= 0 && !ftruncate(fd, sizeof(shared)) ? mmap(NULL, sizeof(shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    const int fd = open(PLAYER_FILE, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    void *m = fd >= 0 && !posix_fallocate(fd, 0, sizeof(shared)) ? mmap(NULL, sizeof(shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
-    if (m == MAP_FAILED) { TG_LOG(host, TG_ERROR, "the album's sound is off: %s cannot be mapped", path); return 0; }
+    if (m == MAP_FAILED) { TG_LOG(host, TG_ERROR, "the album's sound is off: " PLAYER_FILE " cannot be mapped"); return 0; }
     shared *s = m;
     s->p.seq &= ~1u;                    /* the UI was killed while writing */
     s->p.playing = 0;
     s->state = 0;
-    s->drone = -1;
+    if (s->drone != 1) s->drone = -1;   /* "connected" also holds when the UI restarts */
     g_host = host;
     sem_init(&g_wanted, 0, 0);
     g_player = &s->p;

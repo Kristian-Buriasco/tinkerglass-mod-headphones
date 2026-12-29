@@ -10,9 +10,9 @@
 #include "sound.h"
 #include "mix.h"
 
-enum { CLIENTS = 4 };
+enum { CLIENTS = 4, LATE_MAX = 70 };    /* blocks: a second */
 typedef struct {
-    int fd, asked, key, status;
+    int fd, asked, key, status, late;
     size_t have;                        /* bytes of the answer so far */
     sound_block in;
 } client;
@@ -42,8 +42,12 @@ static int serve(client *c, int16_t *pcm, int64_t heard_us, int *played)
     if (c->asked) {
         const ssize_t n = read(c->fd, (char *)&c->in + c->have, sizeof c->in - c->have);
         if (!n) return 0;
-        if (n < 0) return errno == EAGAIN || errno == EINTR;
+        if (n < 0) {
+            if (++c->late > LATE_MAX) c->status = SOUND_STOPPED;         /* it hangs: the buttons are not for it */
+            return errno == EAGAIN || errno == EINTR;
+        }
         if ((c->have += (size_t)n) < sizeof c->in) return 1;
+        c->late = 0;
         c->status = c->in.status == SOUND_PLAYING || c->in.status == SOUND_PAUSED ? c->in.status : SOUND_STOPPED;
         if (c->status == SOUND_PLAYING) { mix(pcm, c->in.pcm, SOUND_FRAMES * 2); *played = 1; }
     }
@@ -57,7 +61,8 @@ static int serve(client *c, int16_t *pcm, int64_t heard_us, int *played)
 int sound_mix(int16_t *pcm, int64_t heard_us)
 {
     int played = 0;
-    for (int fd; g_n < CLIENTS && g_listen >= 0 && (fd = accept(g_listen, NULL, NULL)) >= 0;) {
+    for (int fd; g_listen >= 0 && (fd = accept(g_listen, NULL, NULL)) >= 0;) {
+        if (g_n == CLIENTS) { close(fd); continue; }
         fcntl(fd, F_SETFD, FD_CLOEXEC);
         fcntl(fd, F_SETFL, O_NONBLOCK);
         g_clients[g_n++] = (client){ .fd = fd };

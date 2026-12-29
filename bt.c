@@ -27,11 +27,13 @@
 enum { MGMT_POWERED = 0x05, MGMT_BONDABLE = 0x09, MGMT_SSP = 0x0b, MGMT_LOAD_KEYS = 0x12, MGMT_PIN_REPLY = 0x16,
        MGMT_IO_CAP = 0x18, MGMT_PAIR = 0x19, MGMT_CANCEL_PAIR = 0x1a, MGMT_UNPAIR = 0x1b, MGMT_CONFIRM = 0x1c };
 enum { EV_COMPLETE = 1, EV_STATUS = 2, EV_NEW_KEY = 9, EV_CONNECTED = 0x0b, EV_PIN = 0x0e, EV_CONFIRM = 0x0f };
-enum { ST_BAD_INDEX = 0x11, NO_ANSWER = -1 };
+enum { ST_BUSY = 0x0a, ST_BAD_INDEX = 0x11, NO_ANSWER = -1 };
 
 struct hci_addr { uint16_t family, dev, channel; };
 
 atomic_int bt_stop;
+int (*bt_barred)(void);
+int bt_ended(void) { return bt_stop || (bt_barred && bt_barred()); }
 static int g_mgmt = -1;
 
 int bt_fail(char *err, size_t en, const char *fmt, ...)
@@ -46,7 +48,7 @@ int bt_fail(char *err, size_t en, const char *fmt, ...)
 int bt_wait(int fd, short events, int ms)
 {
     const int64_t end = tgc_mono_ms() + ms;
-    while (!bt_stop) {
+    while (!bt_ended()) {
         const int64_t left = end - tgc_mono_ms();
         struct pollfd p = { fd, events, 0 };
         const int r = poll(&p, 1, left <= 0 ? 0 : left < 100 ? (int)left : 100);
@@ -158,13 +160,14 @@ int bt_on(const char *run_dir, const device *known, int n, char *err, size_t en)
 {
     char log[TGC_PATH_MAX];
     tgc_join(log, sizeof log, run_dir, "headphones.log");
+    if (bt_barred && bt_barred()) return bt_fail(err, en, "A drone is connected");
     if (running("bluetoothd")) return bt_fail(err, en, "DJI's phone link is using Bluetooth. Restart the goggles.");
     if (access(HCI0, F_OK)) {
         if (access("/dev/ttyBT0", F_OK) && bt_start(log, 1, (char *[]){ "insmod", DRIVER, NULL }))
             return bt_fail(err, en, "The Bluetooth driver did not load");
         if (!running("hciattach")) bt_start("/dev/null", 0, (char *[]){ "hciattach", "-n", "-s", "1500000", "/dev/ttyBT0", "sprd", NULL });
         for (int i = 0; access(HCI0, F_OK); i++) {
-            if (bt_stop || i == 150) return bt_fail(err, en, "The Bluetooth chip did not start");
+            if (bt_ended() || i == 150) return bt_fail(err, en, "The Bluetooth chip did not start");
             tgc_sleep_ms(100);
         }
     }
@@ -186,9 +189,9 @@ int bt_on(const char *run_dir, const device *known, int n, char *err, size_t en)
     }
     int st = NO_ANSWER;
     const int64_t end = tgc_mono_ms() + 10000;
-    for (int go = 0; st == NO_ANSWER && !bt_stop && (!go || tgc_mono_ms() < end); go++) {        /* the first ones after a restart may fail */
+    for (int go = 0; st == NO_ANSWER && !bt_ended() && (!go || tgc_mono_ms() < end); go++) {        /* the first ones after a restart may fail */
         if (go) tgc_sleep_ms(500);
-        for (int i = 0; (st = mgmt(MGMT_SSP, "\1", 1, 3000, NULL)) == ST_BAD_INDEX && i < 50 && !bt_stop; i++) tgc_sleep_ms(200);
+        for (int i = 0; (st = mgmt(MGMT_SSP, "\1", 1, 3000, NULL)) == ST_BAD_INDEX && i < 50 && !bt_ended(); i++) tgc_sleep_ms(200);
         if (!st) st = mgmt(MGMT_BONDABLE, "\1", 1, 3000, NULL);
         if (!st) st = mgmt(MGMT_IO_CAP, "\3", 1, 3000, NULL);        /* no display, no keys */
         if (!st) st = mgmt(MGMT_LOAD_KEYS, keys, 3 + n * 25, 3000, NULL);
@@ -200,8 +203,14 @@ int bt_on(const char *run_dir, const device *known, int n, char *err, size_t en)
 void bt_off(void)
 {
     if (g_mgmt < 0) return;
-    bt_stop = 0;                /* the radio goes off also when the user left in the middle */
-    mgmt(MGMT_POWERED, "\0", 1, 2000, NULL);      /* tinkerglass kills a program 3 s after asking it to end */
+    int (*const barred)(void) = bt_barred;
+    bt_barred = NULL;
+    bt_stop = 0;                /* the radio goes off also when the user left in the middle, or for a drone */
+    const int64_t end = tgc_mono_ms() + 2000;       /* tinkerglass kills a program 3 s after asking it to end */
+    int st;
+    while ((st = mgmt(MGMT_POWERED, "\0", 1, (int)(end - tgc_mono_ms()), NULL)) == ST_BUSY && tgc_mono_ms() < end) tgc_sleep_ms(50);   /* it is still turning on */
+    if (st) tgc_log('W', "kb_headphones", "Bluetooth did not turn off (%d)", st);
+    bt_barred = barred;
     close(g_mgmt);
     g_mgmt = -1;
 }
@@ -255,13 +264,13 @@ int bt_scan(void (*found)(const device *d), char *err, size_t en)
         bt_fail(err, en, "Scan: %s", strerror(errno));
         goto out;
     }
-    for (int round = 0; round < 5 && !bt_stop; round++) {
+    for (int round = 0; round < 10 && !bt_ended(); round++) {
         struct { struct inquiry_req req; uint8_t pad; struct inquiry_info info[255]; } q;
         memset(&q, 0, sizeof q);
-        q.req = (struct inquiry_req){ 0, 1, { 0x33, 0x8b, 0x9e }, 2, 255 };     /* 2.56 s, fresh */
+        q.req = (struct inquiry_req){ 0, 1, { 0x33, 0x8b, 0x9e }, 1, 255 };     /* 1.28 s, fresh: nothing can stop it meanwhile */
         if (ioctl(fd, HCIINQUIRY, &q) < 0) { bt_fail(err, en, "Scan: %s", strerror(errno)); goto out; }
         const uint8_t *at = (const uint8_t *)&q + sizeof q.req;
-        for (int i = 0; i < q.req.num && nseen < 32 && !bt_stop; i++) {
+        for (int i = 0; i < q.req.num && nseen < 32 && !bt_ended(); i++) {
             struct inquiry_info f;
             memcpy(&f, at + (size_t)i * sizeof f, sizeof f);
             int k = 0;
@@ -275,7 +284,7 @@ int bt_scan(void (*found)(const device *d), char *err, size_t en)
         }
         read_names(fd, seen, nseen);
         for (int k = 0; k < nseen; k++) found(&seen[k]);
-        for (int k = 0; k < nseen && !bt_stop; k++) {
+        for (int k = 0; k < nseen && !bt_ended(); k++) {
             if (strcmp(seen[k].name, DEV_UNNAMED) || asked[k] == 2) continue;
             const int st = ask_name(fd, &from[k], seen[k].name);
             tgc_log('I', "kb_headphones", "scan: device %d sent no name; asked: %d", k + 1, st);
